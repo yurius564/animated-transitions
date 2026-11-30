@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Animated Transitions</title>
+  <link rel="icon" href="assets/animated-transition.ico">
+
+  <link rel="stylesheet" href="lib/fontawesome/css/fontawesome.min.css">
+  <link rel="stylesheet" href="lib/fontawesome/css/solid.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="panel">
+    <header class="brand">
+      <img src="assets/animated-transition.svg" alt="">
+      <span>Animated Transitions</span>
+    </header>
+
+    <section class="panel-section" data-section="output">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Output</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div class="fields">
+          <label class="wide">
+            <span>Size</span>
+            <select id="preset">
+              <option value="1280x720">1280 x 720 (HD)</option>
+              <option value="1920x1080">1920 x 1080 (Full HD)</option>
+              <option value="2560x1440">2560 x 1440 (QHD)</option>
+              <option value="3840x2160">3840 x 2160 (4K)</option>
+              <option value="1080x1080">1080 x 1080 (square)</option>
+              <option value="1080x1920">1080 x 1920 (vertical)</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+        </div>
+        <div class="fields three">
+          <label>
+            <span>Width</span>
+            <input
+              id="out-w"
+              type="number"
+              min="16"
+              max="7680"
+              step="2"
+            >
+          </label>
+          <label>
+            <span>Height</span>
+            <input
+              id="out-h"
+              type="number"
+              min="16"
+              max="4320"
+              step="2"
+            >
+          </label>
+          <label>
+            <span>FPS</span>
+            <input
+              id="fps"
+              type="number"
+              min="1"
+              max="120"
+              step="1"
+            >
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-section" data-section="images">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Images</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <label id="drop" class="drop">
+          <i class="fa-solid fa-upload"></i>
+          <span>Drop images or click to add</span>
+          <input id="files" type="file" accept="image/*" multiple hidden>
+        </label>
+        <div id="thumbs" class="thumbs"></div>
+        <div class="row">
+          <span id="image-count" class="hint">No images</span>
+          <button id="clear" class="small" title="Remove all images">
+            <i class="fa-solid fa-trash"></i>
+            <span>Clear</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-section" data-section="cells">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Cells</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div id="size-mode" class="segmented">
+          <button data-value="both">Same sizes</button>
+          <button data-value="width">Same width</button>
+          <button data-value="height">Same height</button>
+        </div>
+        <div class="group toggle plain">
+          <label class="group-head">
+            <input id="fixed-size" type="checkbox">
+            <span>Fixed size</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Width</span>
+                <input
+                  id="cell-w"
+                  type="number"
+                  min="16"
+                  max="8192"
+                  step="1"
+                >
+              </label>
+              <label>
+                <span>Height</span>
+                <input
+                  id="cell-h"
+                  type="number"
+                  min="16"
+                  max="8192"
+                  step="1"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+        <p id="cell-info" class="hint"></p>
+      </div>
+    </section>
+
+    <section class="panel-section" data-section="grid">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Grid</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div class="fields three">
+          <label>
+            <span>Columns</span>
+            <input
+              id="cols"
+              type="number"
+              min="0"
+              max="64"
+              step="1"
+              title="0 = auto"
+            >
+          </label>
+          <label>
+            <span>Gap</span>
+            <input
+              id="gap"
+              type="number"
+              min="0"
+              max="1024"
+              step="1"
+            >
+          </label>
+          <label>
+            <span>Offset %</span>
+            <input
+              id="line-offset"
+              type="number"
+              min="-100"
+              max="100"
+              step="1"
+              title="% of a cell (plus gap) each line moves right of the line above"
+            >
+          </label>
+        </div>
+        <div class="dial-row">
+          <div id="tilt-dial" title="Tilt of each image (Shift snaps to 15 degrees)"></div>
+          <div class="fields single">
+            <label>
+              <span>Tilt</span>
+              <input
+                id="tilt"
+                type="number"
+                min="-180"
+                max="180"
+                step="1"
+              >
+            </label>
+            <div class="check-help">
+              <label class="check">
+                <input id="tilt-zigzag" type="checkbox">
+                <span>Zigzag</span>
+              </label>
+              <i
+                class="fa-solid fa-circle-question help"
+                title="Image 1 turns by +tilt, image 2 by -tilt, image 3 by +tilt, and so on"
+              ></i>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-section" data-section="style">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Style</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div class="group">
+          <div class="group-head">
+            <span>Cell</span>
+          </div>
+          <div class="group-body">
+            <div class="fields three">
+              <label>
+                <span>Corner</span>
+                <input
+                  id="radius"
+                  type="number"
+                  min="0"
+                  max="4000"
+                  step="1"
+                >
+              </label>
+              <label>
+                <span>Background</span>
+                <input id="fill-color" type="color">
+              </label>
+              <label>
+                <span>Opacity %</span>
+                <input
+                  id="fill-opacity"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="border-on" type="checkbox">
+            <span>Border</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Width</span>
+                <input
+                  id="border-width"
+                  type="number"
+                  min="1"
+                  max="400"
+                  step="1"
+                >
+              </label>
+              <label>
+                <span>Color</span>
+                <input id="border-color" type="color">
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="shadow-on" type="checkbox">
+            <span>Drop shadow</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Color</span>
+                <input id="shadow-color" type="color">
+              </label>
+              <label>
+                <span>Opacity %</span>
+                <input
+                  id="shadow-opacity"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                >
+              </label>
+            </div>
+            <div class="fields three">
+              <label>
+                <span>Offset X</span>
+                <input
+                  id="shadow-x"
+                  type="number"
+                  min="-1000"
+                  max="1000"
+                  step="1"
+                >
+              </label>
+              <label>
+                <span>Offset Y</span>
+                <input
+                  id="shadow-y"
+                  type="number"
+                  min="-1000"
+                  max="1000"
+                  step="1"
+                >
+              </label>
+              <label>
+                <span>Blur</span>
+                <input
+                  id="shadow-blur"
+                  type="number"
+                  min="0"
+                  max="400"
+                  step="1"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="filter-on" type="checkbox">
+            <span>Color filter</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label class="wide">
+                <span>Mode</span>
+                <select id="filter-mode">
+                  <option value="silhouette">Solid color (white, black...)</option>
+                  <option value="tint">Tint (keeps light and dark)</option>
+                </select>
+              </label>
+              <label>
+                <span>Color</span>
+                <input id="filter-color" type="color">
+              </label>
+              <label>
+                <span>Strength %</span>
+                <input
+                  id="filter-strength"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-section" data-section="background">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Background</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div class="fields">
+          <label>
+            <span>Type</span>
+            <select id="bg-type">
+              <option value="linear">Linear</option>
+              <option value="radial">Radial</option>
+              <option value="conical">Conical</option>
+              <option value="none">Transparent</option>
+            </select>
+          </label>
+          <label class="gradient-only">
+            <span>Blend</span>
+            <select id="bg-space">
+              <option value="oklab">OKLab</option>
+              <option value="srgb">sRGB</option>
+            </select>
+          </label>
+        </div>
+        <div class="dial-row gradient-only">
+          <div id="bg-dial" title="Direction (Shift snaps to 15 degrees)"></div>
+          <div class="fields single">
+            <label>
+              <span>Angle</span>
+              <input
+                id="bg-angle"
+                type="number"
+                min="-180"
+                max="180"
+                step="1"
+              >
+            </label>
+          </div>
+        </div>
+        <div
+          id="gradient-bar"
+          class="gradient-bar gradient-only"
+          title="Click: add a color. Drag: move. Drag down: remove. Double-click: color"
+        ></div>
+        <div class="stop-row gradient-only">
+          <input id="stop-color" type="color" title="Stop color">
+          <label>
+            <span>Position %</span>
+            <input
+              id="stop-pos"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+            >
+          </label>
+          <button id="stop-remove" class="icon" title="Remove stop">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-section" data-section="motion">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Motion</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div class="group plain">
+          <div class="group-head">
+            <span>Direction</span>
+          </div>
+          <div class="group-body">
+            <div class="dial-row">
+              <div id="angle-dial" title="Direction (Shift snaps to 15 degrees)"></div>
+              <div class="fields single">
+                <label>
+                  <span>Angle</span>
+                  <input
+                    id="angle"
+                    type="number"
+                    min="-180"
+                    max="180"
+                    step="1"
+                  >
+                </label>
+              </div>
+            </div>
+            <label class="slider">
+              <span>Speed</span>
+              <input id="speed-range" type="range" min="10" max="2000" step="10">
+              <input
+                id="speed"
+                type="number"
+                min="1"
+                max="10000"
+                step="1"
+                title="Pixels per second"
+              >
+            </label>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="wave-on" type="checkbox">
+            <span>Wave</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Distance</span>
+                <input
+                  id="wave-amp"
+                  type="number"
+                  min="1"
+                  max="4000"
+                  step="1"
+                  title="Pixels sideways"
+                >
+              </label>
+              <label>
+                <span>Speed</span>
+                <input
+                  id="wave-speed"
+                  type="number"
+                  min="0.05"
+                  max="30"
+                  step="0.05"
+                  title="Waves per second"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="lane-on" type="checkbox">
+            <span>Lanes</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Speed (cells/s)</span>
+                <input
+                  id="lane-speed"
+                  type="number"
+                  min="0.05"
+                  max="100"
+                  step="0.05"
+                  title="Cells per second, every other line reversed"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="pulse-on" type="checkbox">
+            <span>Pulse</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Size %</span>
+                <input
+                  id="pulse-amp"
+                  type="number"
+                  min="1"
+                  max="90"
+                  step="1"
+                  title="How much cells shrink"
+                >
+              </label>
+              <label>
+                <span>Speed</span>
+                <input
+                  id="pulse-speed"
+                  type="number"
+                  min="0.05"
+                  max="30"
+                  step="0.05"
+                  title="Pulses per second"
+                >
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="group toggle">
+          <label class="group-head">
+            <input id="spin-on" type="checkbox">
+            <span>Spin</span>
+          </label>
+          <div class="group-body">
+            <div class="fields">
+              <label>
+                <span>Turns / s</span>
+                <input
+                  id="spin-speed"
+                  type="number"
+                  min="-10"
+                  max="10"
+                  step="0.05"
+                  title="Turns per second, negative turns the other way"
+                >
+              </label>
+              <label class="check" title="Every other line spins the other way">
+                <input id="spin-alternate" type="checkbox">
+                <span>Alternating</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="export-section" class="panel-section" data-section="export">
+      <h2 class="section" role="button" tabindex="0">
+        <span>Export</span>
+        <i class="fa-solid fa-chevron-down chevron"></i>
+      </h2>
+      <div class="section-body">
+        <div class="fields export-fields">
+          <label>
+            <span>Format</span>
+            <select id="format"></select>
+          </label>
+          <label>
+            <span>Loop count</span>
+            <input
+              id="loops"
+              type="number"
+              min="0"
+              max="999"
+              step="1"
+            >
+          </label>
+          <label data-for="codec recorder">
+            <span>Bitrate (Mbps)</span>
+            <input id="bitrate" type="number" min="1" max="200" step="1">
+          </label>
+        </div>
+        <p id="export-info" class="hint"></p>
+        <p id="export-error" class="hint error" hidden></p>
+        <button id="export" class="primary wide-button">
+          <i class="fa-solid fa-download"></i>
+          <span>Export</span>
+        </button>
+        <div id="progress" class="progress" hidden>
+          <div id="progress-bar"></div>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <div class="toolbar">
+      <button id="play" class="icon" title="Play / pause">
+        <i class="fa-solid fa-pause"></i>
+      </button>
+      <button id="restart" class="icon" title="Restart loop">
+        <i class="fa-solid fa-rotate-left"></i>
+      </button>
+      <button id="fullscreen" class="icon" title="Full screen (Esc or double-click to leave)">
+        <i class="fa-solid fa-expand"></i>
+      </button>
+      <span id="chip-size" class="chip"></span>
+      <span id="chip-loop" class="chip"></span>
+      <span id="chip-frames" class="chip"></span>
+    </div>
+    <div class="viewport">
+      <canvas id="preview"></canvas>
+      <div id="empty" class="empty">
+        <i class="fa-solid fa-images"></i>
+        <span>Add images to start</span>
+      </div>
+    </div>
+  </main>
+
+  <script src="src/images.js"></script>
+  <script src="src/layout.js"></script>
+  <script src="lib/color.js"></script>
+  <script src="src/background.js"></script>
+  <script src="src/gradient-editor.js"></script>
+  <script src="src/angle-dial.js"></script>
+  <script src="src/cell-style.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="lib/gif.js"></script>
+  <script src="lib/zip.js"></script>
+  <script src="src/gifstream.js"></script>
+  <script src="src/sinks.js"></script>
+  <script src="src/mp4.js"></script>
+  <script src="src/exporter.js"></script>
+  <script src="src/main.js"></script>
+</body>
+</html>
