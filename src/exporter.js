@@ -8,6 +8,9 @@ class Exporter {
   static PALETTE_SAMPLES = 4;     // frames sampled to build the GIF palette
   static ENCODE_QUEUE = 6;        // frames waiting in the video encoder before we pause
   static KEY_SECONDS = 1;         // a key frame every second (easy scrubbing in editors)
+  static FILE_WRITES = 8;         // PNG files being written to the folder at once
+  static SLICE_MS = 16;           // work this long between pauses that let the page update
+  static lastPause = 0;
   static PROBE = { width: 1920, height: 1080, fps: 30, bitrate: 20000000 };
   static CODECS = {
     avc: {
@@ -120,6 +123,14 @@ class Exporter {
     return canvas;
   }
 
+  /** A canvas that is never shown: OffscreenCanvas when the browser has it. */
+  static surface(width, height) {
+    if(typeof OffscreenCanvas === 'function') {
+      return new OffscreenCanvas(width, height);
+    }
+    return Exporter.canvas(width, height);
+  }
+
   static gifFps(fps) {
     return Math.min(fps, Exporter.GIF_MAX_FPS);
   }
@@ -143,14 +154,21 @@ class Exporter {
     }
     writer.start();
 
-    for(let frame = 0; frame < frames; frame++) {
-      if(o.job.cancelled) return;
-      const phase = frame / frames;
-      const delay = Exporter.gifDelay(frame, fps);
-      writer.add(Exporter.drawFrame(ctx, o, phase), delay);
-      o.onProgress((frame + 1) / frames);
-      await Exporter.yieldToPage();
+    // frames are drawn here while earlier ones are packed on other cores, then written in order
+    const packer = new GifFrames(writer);
+    const pack = frame => {
+      const rgba = Exporter.drawFrame(ctx, o, frame / frames);
+      return packer.encode(rgba, Exporter.gifDelay(frame, fps));
+    };
+    const write = bytes => writer.addEncoded(bytes);
+    let isDone = false;
+    try {
+      isDone = await Exporter.pipeline(o, frames, packer.size, pack, write);
     }
+    finally {
+      packer.close();
+    }
+    if(!isDone) return;
     Exporter.download(writer.finish(), `${o.name}.gif`);
   }
 
@@ -209,8 +227,9 @@ class Exporter {
   }
 
   static async encodeLoop(encoder, o, width, height, state) {
-    const canvas = Exporter.canvas(width, height);
-    const ctx = canvas.getContext('2d');
+    // video has no alpha: an opaque canvas spares the encoder from dropping it per frame
+    const canvas = Exporter.surface(width, height);
+    const ctx = canvas.getContext('2d', { alpha: false });
     const frames = o.layout.frameCount(o.fps);
     const keyInterval = Math.max(1, Math.round(o.fps * Exporter.KEY_SECONDS));
     const frameMicros = 1000000 / o.fps;
@@ -243,8 +262,16 @@ class Exporter {
   static async drain(encoder) {
     await Exporter.yieldToPage();
     while(encoder.encodeQueueSize > Exporter.ENCODE_QUEUE) {
-      await Exporter.yieldToPage();
+      await Exporter.dequeued(encoder);
     }
+  }
+
+  /** Resolves when the encoder takes a frame from its queue (next task on older browsers). */
+  static dequeued(encoder) {
+    if(!('ondequeue' in encoder)) return Exporter.nextTask();
+    return new Promise(resolve => {
+      encoder.addEventListener('dequeue', resolve, { once: true });
+    });
   }
 
   static copyBytes(source) {
@@ -276,18 +303,10 @@ class Exporter {
       fps: o.fps,
     });
     await muxer.start();
-    const canvas = Exporter.canvas(o.width, o.height);
-    const ctx = canvas.getContext('2d');
-    const frames = o.layout.frameCount(o.fps);
-    for(let index = 0; index < frames; index++) {
-      if(o.job.cancelled) {
-        await sink.abort();
-        return;
-      }
-      Renderer.draw(ctx, o.layout, o.items, index / frames, o.background);
-      const png = await Exporter.png(canvas);
-      await muxer.addSample(png, true);
-      o.onProgress((index + 1) / frames);
+    const isDone = await Exporter.eachPng(o, png => muxer.addSample(png, true));
+    if(!isDone) {
+      await sink.abort();
+      return;
     }
     muxer.repeat(Exporter.cycles(o));
     await Exporter.finish(muxer, `${o.name}.mov`);
@@ -300,26 +319,79 @@ class Exporter {
     if(canStream && !parent) return;
     const folder = canStream ? await parent.getDirectoryHandle(o.name, { create: true }) : null;
     const zipFiles = [];
-    const canvas = Exporter.canvas(o.width, o.height);
-    const ctx = canvas.getContext('2d');
-    const frames = o.layout.frameCount(o.fps);
-    for(let index = 0; index < frames; index++) {
-      if(o.job.cancelled) return;
-      Renderer.draw(ctx, o.layout, o.items, index / frames, o.background);
-      const png = await Exporter.png(canvas);
+    const writes = [];
+    const save = async (png, index) => {
       const name = `${o.name}_${String(index).padStart(5, '0')}.png`;
       if(folder) {
-        await Exporter.saveInFolder(folder, name, png);
+        await Exporter.queueWrite(writes, Exporter.saveInFolder(folder, name, png));
+        return;
       }
-      else {
-        const data = new Uint8Array(await png.arrayBuffer());
-        zipFiles.push({ name: `${o.name}/${name}`, data: data });
-      }
-      o.onProgress((index + 1) / frames);
-    }
-    if(folder) return;
+      const data = new Uint8Array(await png.arrayBuffer());
+      zipFiles.push({ name: `${o.name}/${name}`, data: data });
+    };
+    const isDone = await Exporter.eachPng(o, save);
+    await Promise.all(writes);
+    if(!isDone || folder) return;
     const zip = DAE.Zip.make(zipFiles);
     Exporter.download(new Blob([zip], { type: 'application/zip' }), `${o.name}.zip`);
+  }
+
+  /**
+   * Renders one loop and hands each frame's PNG to save(png, index) in frame order,
+   * while the next frames are already encoding on other cores.
+   * @returns {Promise<boolean>} false when cancelled
+   */
+  static async eachPng(o, save) {
+    const isOpaque = o.background.type !== 'none';
+    const canvas = Exporter.surface(o.width, o.height);
+    const ctx = canvas.getContext('2d', { alpha: !isOpaque });
+    const encoder = new PngEncoder(isOpaque);
+    const frames = o.layout.frameCount(o.fps);
+    const encode = index => {
+      Renderer.draw(ctx, o.layout, o.items, index / frames, o.background);
+      return encoder.encode(canvas);
+    };
+    try {
+      return await Exporter.pipeline(o, frames, encoder.size, encode, save);
+    }
+    finally {
+      encoder.close();
+    }
+  }
+
+  /**
+   * Calls produce(index) for every frame with up to size results still pending, and
+   * consume(result, index) in frame order as results arrive.
+   * @returns {Promise<boolean>} false when cancelled
+   */
+  static async pipeline(o, frames, size, produce, consume) {
+    const queue = [];
+    let consumed = 0;
+    const consumeNext = async () => {
+      await consume(await queue.shift(), consumed);
+      consumed++;
+      o.onProgress(consumed / frames);
+    };
+    for(let index = 0; index < frames; index++) {
+      if(o.job.cancelled) return false;
+      if(queue.length >= size) {
+        await consumeNext();
+      }
+      queue.push(produce(index));
+      await Exporter.yieldToPage();
+    }
+    while(queue.length > 0) {
+      if(o.job.cancelled) return false;
+      await consumeNext();
+    }
+    return true;
+  }
+
+  /** Keeps a few file writes going at once; waits for the oldest when the list is full. */
+  static async queueWrite(writes, write) {
+    writes.push(write);
+    if(writes.length < Exporter.FILE_WRITES) return;
+    await writes.shift();
   }
 
   static async saveInFolder(folder, name, blob) {
@@ -327,10 +399,6 @@ class Exporter {
     const writable = await handle.createWritable();
     await writable.write(blob);
     await writable.close();
-  }
-
-  static png(canvas) {
-    return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
   }
   //#endregion
 
@@ -388,8 +456,23 @@ class Exporter {
     }
   }
 
-  static yieldToPage() {
-    return new Promise(resolve => setTimeout(resolve));
+  /** Lets the page paint and take input, at most once per time slice. */
+  static async yieldToPage() {
+    const now = performance.now();
+    if(now - Exporter.lastPause < Exporter.SLICE_MS) return;
+    await Exporter.nextTask();
+    Exporter.lastPause = performance.now();
+  }
+
+  /** Waits for the next task without the 4 ms floor that nested timers get. */
+  static nextTask() {
+    const hasYield = typeof globalThis.scheduler?.yield === 'function';
+    if(hasYield) return scheduler.yield();
+    return new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(null);
+    });
   }
 
   static download(blob, name) {

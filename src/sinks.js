@@ -50,30 +50,54 @@ class Sinks {
   }
 }
 
-/** Streams to a file on disk; supports writing back at an earlier position. */
+/**
+ * Streams to a file on disk; supports writing back at an earlier position.
+ * Small writes are gathered into big ones: every write to the file costs a round trip.
+ */
 class DiskSink {
+  static BUFFER = 8 * 1024 * 1024;   // bytes gathered before one write to disk
+
   constructor(writable) {
     this.writable = writable;
-    this.position = 0;
+    this.position = 0;                // bytes written so far, buffered ones included
+    this.flushed = 0;                 // bytes already in the file
+    this.parts = [];
+    this.buffered = 0;
   }
 
   /** @param {Uint8Array|Blob} data */
   async write(data) {
-    await this.writable.write({ type: 'write', position: this.position, data: data });
-    this.position += Sinks.sizeOf(data);
+    const size = Sinks.sizeOf(data);
+    this.parts.push(data);
+    this.buffered += size;
+    this.position += size;
+    if(this.buffered < DiskSink.BUFFER) return;
+    await this.flush();
+  }
+
+  async flush() {
+    if(this.parts.length === 0) return;
+    const data = new Blob(this.parts);
+    this.parts = [];
+    this.buffered = 0;
+    await this.writable.write({ type: 'write', position: this.flushed, data: data });
+    this.flushed += data.size;
   }
 
   async writeAt(position, bytes) {
+    await this.flush();
     await this.writable.write({ type: 'write', position: position, data: bytes });
   }
 
   /** @returns {Promise<null>} nothing left to download */
   async close() {
+    await this.flush();
     await this.writable.close();
     return null;
   }
 
   async abort() {
+    this.parts = [];
     await this.writable.abort();
   }
 }

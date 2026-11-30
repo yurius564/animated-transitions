@@ -10,16 +10,16 @@ class GifStream {
   static SAMPLE_STEP = 3;              // sample every 3rd pixel for the palette
   static CLEAR_INDEX = 255;            // palette slot for see-through pixels (colors use 0..254)
   static ALPHA_CUT = 128;              // alpha under this is see-through
-  static RED = [];                     // channel value -> bucket part
-  static GREEN = [];
-  static BLUE = [];
+  static RED = new Uint16Array(256);   // channel value -> bucket part
+  static GREEN = new Uint16Array(256);
+  static BLUE = new Uint16Array(256);
 
   static {
     for(let v = 0; v < 256; v++) {
       const level = Math.floor(v / GifStream.LEVEL_SIZE);
-      GifStream.RED.push(level * GifStream.LEVELS * GifStream.LEVELS);
-      GifStream.GREEN.push(level * GifStream.LEVELS);
-      GifStream.BLUE.push(level);
+      GifStream.RED[v] = level * GifStream.LEVELS * GifStream.LEVELS;
+      GifStream.GREEN[v] = level * GifStream.LEVELS;
+      GifStream.BLUE[v] = level;
     }
   }
 
@@ -126,16 +126,22 @@ class GifStream {
     this.writeFrame(delay);
   }
 
+  /** Palette index of every pixel; the hot loop of the export, so the tables are kept local. */
   index(rgba) {
     const indexed = this.indexed;
+    const lookup = this.lookup;
+    const red = GifStream.RED;
+    const green = GifStream.GREEN;
+    const blue = GifStream.BLUE;
+    const alphaCut = this.transparent ? GifStream.ALPHA_CUT : 0;
     for(let i = 0; i < indexed.length; i++) {
       const p = i * 4;
-      if(this.isClear(rgba[p + 3])) {
+      if(rgba[p + 3] < alphaCut) {
         indexed[i] = GifStream.CLEAR_INDEX;
         continue;
       }
-      const bucket = GifStream.bucket(rgba[p], rgba[p + 1], rgba[p + 2]);
-      indexed[i] = this.lookup[bucket];
+      const bucket = red[rgba[p]] + green[rgba[p + 1]] + blue[rgba[p + 2]];
+      indexed[i] = lookup[bucket];
     }
   }
 
@@ -173,6 +179,16 @@ class GifStream {
   }
 
   writeFrame(delay) {
+    this.chunks.push(this.frameBytes(delay));
+  }
+
+  /** Adds a frame encoded elsewhere (see GifFrames). */
+  addEncoded(bytes) {
+    this.chunks.push(bytes);
+  }
+
+  /** One frame block (control, descriptor, LZW data) for the pixels in this.indexed. */
+  frameBytes(delay) {
     const out = new ByteList();
     // graphic control: transparent frames clear to the background before the next one
     const restoreAndClear = 0x09;             // disposal 2 + transparency flag
@@ -188,9 +204,13 @@ class GifStream {
     out.bytes(0);
     const minCodeSize = 8;
     out.bytes(minCodeSize);
-    this.chunks.push(out.toArray());
+    const head = out.toArray();
     const data = this.lzw.encode(this.indexed, minCodeSize);
-    this.chunks.push(GifStream.subBlocks(data));
+    const blocks = GifStream.subBlocks(data);
+    const bytes = new Uint8Array(head.length + blocks.length);
+    bytes.set(head, 0);
+    bytes.set(blocks, head.length);
+    return bytes;
   }
 
   /** LZW data split into 255-byte sub-blocks, ending with an empty block. */
@@ -315,5 +335,69 @@ class GifLzw {
       length++;
     }
     return out.subarray(0, length);
+  }
+}
+
+/**
+ * Indexes and LZW-packs GIF frames on a few workers, one frame each, in parallel.
+ * Every worker runs its own GifStream copy with the palette lookup of the main one.
+ * Without workers the frames are encoded on the page.
+ */
+class GifFrames {
+  /** @param {GifStream} stream started (palette built) */
+  constructor(stream) {
+    this.stream = stream;
+    this.pool = new WorkerPool(GifFrames.workerSource());
+    this.pool.broadcast({
+      setup: true,
+      width: stream.width,
+      height: stream.height,
+      transparent: stream.transparent,
+      lookup: stream.lookup,
+    });
+  }
+
+  /** The classes the worker needs, then its message handler. */
+  static workerSource() {
+    const handler = `
+      let stream = null;
+
+      self.onmessage = event => {
+        const job = event.data;
+        if(job.setup) {
+          stream = new GifStream(job.width, job.height, 1, job.transparent);
+          stream.lookup = job.lookup;
+          return;
+        }
+        stream.index(new Uint8ClampedArray(job.rgba));
+        const bytes = stream.frameBytes(job.delay);
+        self.postMessage({ id: job.id, bytes: bytes }, [bytes.buffer]);
+      };
+    `;
+    const parts = [ByteList.toString(), GifLzw.toString(), GifStream.toString(), handler];
+    return parts.join('\n');
+  }
+
+  /** Frames worth keeping in flight. */
+  get size() {
+    return this.pool.isEmpty ? 1 : this.pool.size;
+  }
+
+  /**
+   * @param {Uint8ClampedArray} rgba handed over to the worker (unusable here afterwards)
+   * @param {number} delay hundredths of a second
+   * @returns {Promise<Uint8Array>} the frame block
+   */
+  async encode(rgba, delay) {
+    if(this.pool.isEmpty) {
+      this.stream.index(rgba);
+      return this.stream.frameBytes(delay);
+    }
+    const result = await this.pool.run({ rgba: rgba.buffer, delay: delay }, [rgba.buffer]);
+    return result.bytes;
+  }
+
+  close() {
+    this.pool.close();
   }
 }
